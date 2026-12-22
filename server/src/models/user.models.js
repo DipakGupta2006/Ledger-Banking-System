@@ -36,6 +36,11 @@ const userSchema = new mongoose.Schema(
             select: false,
         },
 
+        refreshToken: {
+            type: String,
+            default: "",
+            select: false,
+        }
 
     },
     {

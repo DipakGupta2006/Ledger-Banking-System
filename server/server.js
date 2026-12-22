@@ -7,7 +7,7 @@ const startServer = async () => {
 
     await connectDB()
 
-    app.listen(config.PORT, (req, res) => {
+    app.listen(config.PORT, () => {
         console.log("Server running on port 3000");
     })
 
