@@ -12,6 +12,7 @@ const protect = (async (req, res, next) => {
 
         if (!authHeader || !authHeader.startsWith("Bearer ")) {
             return res.status(401).json({
+                success: false,
                 message: "Authorization token is required"
             })
         }
@@ -24,6 +25,7 @@ const protect = (async (req, res, next) => {
 
         if (!user) {
             return res.status(401).json({
+                success: false,
                 message: "User not found"
             })
         }
@@ -34,6 +36,7 @@ const protect = (async (req, res, next) => {
     }
     catch (error) {
         return res.status(401).json({
+            success: false,
             message: "Invalid or Expired token"
         })
     }

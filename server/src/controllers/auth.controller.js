@@ -2,9 +2,10 @@ import userModel from "../models/user.models.js";
 import bcrypt from "bcryptjs"
 import jwt from "jsonwebtoken"
 import generateTokenUtils from "../utils/token.js"
+import config from "../config/config.js";
 
 
-const isProduction = process.env.NODE_ENV === "production"
+const isProduction = config.NODE_ENV === "production"
 
 const cookieBase = {
     httpOnly: true,
@@ -85,7 +86,6 @@ const registerUser = async (req, res) => {
             });
         }
 
-        // Next: check existing user, hash password, create user
 
         const isUserAlreadyExist = await userModel.findOne({
             email: normalizedEmail
@@ -110,7 +110,7 @@ const registerUser = async (req, res) => {
             success: true,
             message: "User registered successfully",
             user: {
-                _id: user._id,
+                id: user._id,
                 name: user.name,
                 email: user.email,
                 createdAt: user.createdAt,
@@ -183,7 +183,6 @@ const loginUser = async (req, res) => {
             });
         }
 
-        // Next: find user with .select("+password"), compare password, send response
 
         const user = await userModel.findOne({ email: normalizedEmail }).select("+password")
 
@@ -198,6 +197,7 @@ const loginUser = async (req, res) => {
 
         if (!isPasswordMatch) {
             return res.status(401).json({
+                success: false,
                 message: "Invalid email or password"
             })
         }
@@ -214,6 +214,7 @@ const loginUser = async (req, res) => {
         })
 
         return res.status(200).json({
+            success: true,
             message: "Login successful",
             user: {
                 id: user._id,
@@ -223,7 +224,7 @@ const loginUser = async (req, res) => {
             accessToken
         })
 
-   } catch (error) {
+    } catch (error) {
         console.error("Login user error:", error);
 
         return res.status(500).json({
@@ -235,8 +236,113 @@ const loginUser = async (req, res) => {
 }
 
 
+const refreshToken = async (req, res) => {
+    try {
+        const token = req.cookies?.refreshToken;
+
+        if (!token) {
+            return res.status(401).json({
+                success: false,
+                message: "Refresh token missing",
+            });
+        }
+
+        const decoded = jwt.verify(token, config.REFRESH_TOKEN_SECRET);
+
+        const user = await userModel.findById(decoded.id).select("+refreshToken");
+
+        if (!user || user.refreshToken !== token) {
+            return res.status(403).json({
+                success: false,
+                message: "Invalid refresh token",
+            });
+        }
+
+        const accessToken = generateTokenUtils.generateAccessToken(user._id);
+        const newRefreshToken = generateTokenUtils.generateRefreshToken(user._id);
+
+        user.refreshToken = newRefreshToken;
+        await user.save();
+
+        res.cookie("refreshToken", newRefreshToken, {
+            ...cookieBase,
+            maxAge: 7 * 24 * 60 * 60 * 1000,
+        });
+
+        return res.status(200).json({
+            success: true,
+            message: "Token refreshed successfully",
+            accessToken,
+        });
+
+    } catch (error) {
+        if (
+            error.name === "JsonWebTokenError" ||
+            error.name === "TokenExpiredError"
+        ) {
+            return res.status(403).json({
+                success: false,
+                message: "Invalid refresh token",
+            });
+        }
+
+        console.error("Refresh token error:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Internal server error",
+        });
+    }
+};
+
+
+const logoutUser = (async (req, res) => {
+
+    try {
+
+        const token = req.cookies.refreshToken
+
+        if (token) {
+            await userModel.updateOne(
+                {
+                    refreshToken: token
+                },
+                {
+                    refreshToken: ""
+                }
+            )
+        }
+
+        res.clearCookie("refreshToken", cookieBase)
+        return res.status(200).json({
+            success: true,
+            message: "Logout Successfully"
+        })
+
+    }
+    catch (error) {
+        console.error("Logout error ", error.message);
+        return res.status(500).json({ success: false, message: "Server error" })
+    }
+
+})
 
 
 
+const getMe = async (req, res) => {
+    try {
+        return res.status(200).json({
+            success: true,
+            message: "Profile fetched successfully",
+            user: req.user,
+        });
+    } catch (error) {
+        console.error("Error fetching profile:", error);
+        return res.status(500).json({
+            success: false,
+            message: "Error fetching profile",
+        });
+    }
+};
 
-export default { registerUser, loginUser }
+
+export default { registerUser, loginUser, getMe, refreshToken, logoutUser }

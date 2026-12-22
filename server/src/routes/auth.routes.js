@@ -9,6 +9,9 @@ router.post("/register", authController.registerUser)
 router.post("/login", authController.loginUser)
 
 
+router.post("/refresh", authController.refreshToken)
+router.post("/logout", authController.logoutUser)
+router.get("/me", authMiddleware.protect, authController.getMe)
 
 
 export default router
