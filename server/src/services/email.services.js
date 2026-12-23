@@ -1,0 +1,79 @@
+import nodemailer from "nodemailer";
+import config from "../config/config.js";
+
+const transporter = nodemailer.createTransport({
+    service: "gmail",
+    auth: {
+        type: "OAuth2",
+        user: config.EMAIL_USER,
+        clientId: config.CLIENT_ID,
+        clientSecret: config.CLIENT_SECRET,
+        refreshToken: config.REFRESH_TOKEN,
+    },
+});
+
+// Verify the connection configuration
+transporter.verify((error) => {
+    if (error) {
+        console.error("Error connecting to email server:", error);
+    } else {
+        console.log("Email server is ready to send messages");
+    }
+});
+
+// Function to send email
+const sendEmail = async (to, subject, text, html) => {
+    try {
+        const info = await transporter.sendMail({
+            from: `"Ledger Banking System" <${config.EMAIL_USER}>`,
+            to,
+            subject,
+            text,
+            html,
+        });
+
+        console.log("Message sent: %s", info.messageId);
+
+        const previewUrl = nodemailer.getTestMessageUrl(info);
+        if (previewUrl) {
+            console.log("Preview URL: %s", previewUrl);
+        }
+
+        return info;
+    } catch (error) {
+        console.error("Error sending email:", error);
+    }
+};
+
+
+
+const escapeHtml = (value = "") =>
+    String(value).replace(/[&<>"']/g, (char) => {
+        const entities = {
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;",
+        };
+        return entities[char];
+    });
+
+const sendRegistrationEmail = async (userEmail, name) => {
+    const safeName = escapeHtml(name);
+    const subject = "Welcome to Ledger Banking System";
+    const text = `Hello ${name},\n\nThank you for registering at Ledger Banking System. We're excited to have you on board!\n\nBest regards,\nThe Ledger Banking System Team`;
+    const html = `
+        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #222; max-width: 600px; margin: 0 auto;">
+            <h2 style="color: #1d4ed8;">Welcome to Ledger Banking System</h2>
+            <p>Hello <strong>${safeName}</strong>,</p>
+            <p>Thank you for registering at <strong>Ledger Banking System</strong>. Your account has been created successfully, and we're excited to have you on board!</p>
+            <p>If you did not create this account, please contact our support team immediately.</p>
+            <p style="margin-top: 24px;">Best regards,<br /><strong>The Ledger Banking System Team</strong></p>
+        </div>
+    `;
+
+    return await sendEmail(userEmail, subject, text, html);
+};
+
+export default { sendEmail, sendRegistrationEmail };
