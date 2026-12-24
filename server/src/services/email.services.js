@@ -46,18 +46,16 @@ const sendEmail = async (to, subject, text, html) => {
 };
 
 
-
-const escapeHtml = (value = "") =>
-    String(value).replace(/[&<>"']/g, (char) => {
-        const entities = {
-            "&": "&amp;",
-            "<": "&lt;",
-            ">": "&gt;",
-            '"': "&quot;",
-            "'": "&#39;",
-        };
-        return entities[char];
-    });
+const escapeHtml = (value = "") => String(value).replace(/[&<>"']/g, (char) => {
+    const entities = {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+    };
+    return entities[char];
+});
 
 const sendRegistrationEmail = async (userEmail, name) => {
     const safeName = escapeHtml(name);
@@ -75,5 +73,7 @@ const sendRegistrationEmail = async (userEmail, name) => {
 
     return await sendEmail(userEmail, subject, text, html);
 };
+
+
 
 export default { sendEmail, sendRegistrationEmail };

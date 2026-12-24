@@ -1,0 +1,288 @@
+import transactionModel from "../models/transaction.models.js";
+import accountModel from "../models/account.models.js";
+import ledgerModel from "../models/ledger.model.js";
+import mongoose from "mongoose";
+import emailServices from "../services/email.services.js";
+
+
+const createTransaction = async (req, res) => {
+
+    let session;
+
+    try {
+
+        const { fromAccount, toAccount, amount, idempotencyKey } = req.body ?? {};
+
+        if (
+            !fromAccount ||
+            !toAccount ||
+            !idempotencyKey ||
+            amount === undefined ||
+            amount === null
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "fromAccount, toAccount, amount, and idempotencyKey are required",
+            });
+        }
+
+        if (
+            typeof fromAccount !== "string" ||
+            typeof toAccount !== "string" ||
+            typeof idempotencyKey !== "string"
+        ) {
+            return res.status(400).json({
+                success: false,
+                message: "fromAccount, toAccount, and idempotencyKey must be strings",
+            });
+        }
+
+        const fromAccountId = fromAccount.trim();
+        const toAccountId = toAccount.trim();
+        const trimmedKey = idempotencyKey.trim();
+
+        if (!fromAccountId || !toAccountId || !trimmedKey) {
+            return res.status(400).json({
+                success: false,
+                message: "fromAccount, toAccount, and idempotencyKey cannot be empty",
+            });
+        }
+
+        const isValidObjectId = (id) =>
+            mongoose.Types.ObjectId.isValid(id) && /^[0-9a-fA-F]{24}$/.test(id);
+
+        if (!isValidObjectId(fromAccountId) || !isValidObjectId(toAccountId)) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid fromAccount or toAccount ID",
+            });
+        }
+
+        if (fromAccountId === toAccountId) {
+            return res.status(400).json({
+                success: false,
+                message: "Cannot transfer money to the same account",
+            });
+        }
+
+        if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0.01) {
+            return res.status(400).json({
+                success: false,
+                message: "Amount must be a valid number greater than or equal to 0.01",
+            });
+        }
+
+        if (trimmedKey.length > 128) {
+            return res.status(400).json({
+                success: false,
+                message: "idempotencyKey cannot exceed 128 characters",
+            });
+        }
+
+        const fromUserAccount = await accountModel.findOne({ _id: fromAccountId })
+
+        const toUserAccount = await accountModel.findOne({ _id: toAccountId })
+
+        if (!fromUserAccount) {
+            return res.status(404).json({
+                success: false,
+                message: "Sender account not found",
+            });
+        }
+
+        if (!toUserAccount) {
+            return res.status(404).json({
+                success: false,
+                message: "Receiver account not found",
+            });
+        }
+
+        if (!req.user || fromUserAccount.user.toString() !== req.user._id.toString()) {
+            return res.status(403).json({
+                success: false,
+                message: "You are not authorized to transfer from this account",
+            });
+        }
+
+        if (fromUserAccount.status !== "ACTIVE" || toUserAccount.status !== "ACTIVE") {
+            return res.status(400).json({
+                success: false,
+                message: "Both sender and receiver accounts must be ACTIVE to process this transaction",
+            });
+        }
+
+        if (fromUserAccount.currency !== toUserAccount.currency) {
+            return res.status(400).json({
+                success: false,
+                message: "Cross-currency transfers are not supported",
+            });
+        }
+
+
+        const isTransactionAlreadyExists = await transactionModel.findOne({ idempotencyKey: trimmedKey })
+
+        if (isTransactionAlreadyExists) {
+            // Security: alag user/transaction par same key reuse block karo
+            if (
+                isTransactionAlreadyExists.fromAccount.toString() !== fromAccountId ||
+                isTransactionAlreadyExists.toAccount.toString() !== toAccountId ||
+                isTransactionAlreadyExists.amount !== amount
+            ) {
+                return res.status(409).json({
+                    success: false,
+                    message: "Idempotency key has already been used for a different transaction",
+                });
+            }
+
+            const existingTransaction = {
+                id: isTransactionAlreadyExists._id,
+                fromAccount: isTransactionAlreadyExists.fromAccount,
+                toAccount: isTransactionAlreadyExists.toAccount,
+                amount: isTransactionAlreadyExists.amount,
+                status: isTransactionAlreadyExists.status,
+                idempotencyKey: isTransactionAlreadyExists.idempotencyKey,
+                createdAt: isTransactionAlreadyExists.createdAt,
+            };
+
+            if (isTransactionAlreadyExists.status === "COMPLETED") {
+                return res.status(200).json({
+                    success: true,
+                    message: "Transaction already processed",
+                    transaction: existingTransaction,
+                });
+            }
+
+            if (isTransactionAlreadyExists.status === "PENDING") {
+                return res.status(200).json({
+                    success: true,
+                    message: "Transaction is still processing",
+                    transaction: existingTransaction,
+                });
+            }
+
+            if (isTransactionAlreadyExists.status === "FAILED") {
+                return res.status(409).json({
+                    success: false,
+                    message: "Transaction processing failed, please retry with a new idempotency key",
+                    transaction: existingTransaction,
+                });
+            }
+
+            if (isTransactionAlreadyExists.status === "REVERSED") {
+                return res.status(409).json({
+                    success: false,
+                    message: "Transaction was reversed, please retry with a new idempotency key",
+                    transaction: existingTransaction,
+                });
+            }
+        }
+
+        const balance = await fromUserAccount.getBalance()
+
+        if (balance < amount) {
+            return res.status(400).json({
+                success: false,
+                message: `Insufficient balance. Current balance is ${balance}. Requested amount is ${amount}`,
+            })
+        }
+
+        session = await mongoose.startSession();
+        session.startTransaction();
+
+        const [transaction] = await transactionModel.create(
+            [
+                {
+                    fromAccount: fromAccountId,
+                    toAccount: toAccountId,
+                    amount,
+                    idempotencyKey: trimmedKey,
+                    status: "PENDING",
+                },
+            ],
+            { session }
+        )
+
+        const [debitLedgerEntry] = await ledgerModel.create(
+            [
+                {
+                    account: fromAccountId,
+                    amount,
+                    transaction: transaction._id,
+                    type: "DEBIT",
+                },
+            ],
+            { session }
+        );
+
+        const [creditLedgerEntry] = await ledgerModel.create(
+            [
+                {
+                    account: toAccountId,
+                    amount,
+                    transaction: transaction._id,
+                    type: "CREDIT",
+                },
+            ],
+            { session }
+        );
+
+        transaction.status = "COMPLETED";
+        await transaction.save({ session });
+
+
+        await session.commitTransaction();
+
+        return res.status(201).json({
+            success: true,
+            message: "Transaction completed successfully",
+            transaction: {
+                id: transaction._id,
+                fromAccount: transaction.fromAccount,
+                toAccount: transaction.toAccount,
+                amount: transaction.amount,
+                status: transaction.status,
+                idempotencyKey: transaction.idempotencyKey,
+                createdAt: transaction.createdAt,
+            },
+        });
+
+
+    } catch (error) {
+        if (session?.inTransaction()) {
+            await session.abortTransaction()
+        }
+
+        console.error("Create transaction error:", error)
+
+        if (error.code === 11000) {
+            return res.status(409).json({
+                success: false,
+                message: "Duplicate transaction request detected for this idempotencyKey",
+            })
+        }
+
+        if (error.name === "ValidationError") {
+            const message = Object.values(error.errors)
+                .map((err) => err.message)
+                .join(", ")
+            return res.status(400).json({
+                success: false,
+                message,
+            })
+        }
+
+        return res.status(500).json({
+            success: false,
+            message: "Internal server error",
+        });
+    } finally {
+        if (session) {
+            await session.endSession()
+        }
+    }
+
+}
+
+
+
+export default { createTransaction }
