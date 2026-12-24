@@ -8,6 +8,10 @@ import emailServices from "../services/email.services.js";
 const createTransaction = async (req, res) => {
 
     let session;
+    let transactionStarted = false;
+    let fromUserAccount;
+    let toAccountId;
+    let transferAmount;
 
     try {
 
@@ -38,7 +42,7 @@ const createTransaction = async (req, res) => {
         }
 
         const fromAccountId = fromAccount.trim();
-        const toAccountId = toAccount.trim();
+        toAccountId = toAccount.trim();
         const trimmedKey = idempotencyKey.trim();
 
         if (!fromAccountId || !toAccountId || !trimmedKey) {
@@ -72,6 +76,8 @@ const createTransaction = async (req, res) => {
             });
         }
 
+        transferAmount = amount;
+
         if (trimmedKey.length > 128) {
             return res.status(400).json({
                 success: false,
@@ -79,7 +85,7 @@ const createTransaction = async (req, res) => {
             });
         }
 
-        const fromUserAccount = await accountModel.findOne({ _id: fromAccountId })
+        fromUserAccount = await accountModel.findOne({ _id: fromAccountId })
 
         const toUserAccount = await accountModel.findOne({ _id: toAccountId })
 
@@ -188,6 +194,7 @@ const createTransaction = async (req, res) => {
 
         session = await mongoose.startSession();
         session.startTransaction();
+        transactionStarted = true;
 
         const [transaction] = await transactionModel.create(
             [
@@ -231,6 +238,17 @@ const createTransaction = async (req, res) => {
 
 
         await session.commitTransaction();
+        transactionStarted = false;
+
+        emailServices
+            .sendTransactionEmail(
+                req.user.email,
+                req.user.name,
+                amount,
+                toAccountId,
+                fromUserAccount.currency
+            )
+            .catch((err) => console.error("Transaction email failed:", err));
 
         return res.status(201).json({
             success: true,
@@ -253,6 +271,19 @@ const createTransaction = async (req, res) => {
         }
 
         console.error("Create transaction error:", error)
+
+        if (transactionStarted && error.code !== 11000 && req.user && fromUserAccount && toAccountId && transferAmount !== undefined
+        ) {
+            emailServices
+                .sendTransactionFailureEmail(
+                    req.user.email,
+                    req.user.name,
+                    transferAmount,
+                    toAccountId,
+                    fromUserAccount.currency
+                )
+                .catch((err) => console.error("Transaction failure email failed:", err))
+        }
 
         if (error.code === 11000) {
             return res.status(409).json({
