@@ -76,4 +76,47 @@ const sendRegistrationEmail = async (userEmail, name) => {
 
 
 
-export default { sendEmail, sendRegistrationEmail };
+const sendTransactionEmail = async (userEmail, name, amount, toAccount, currency = "INR") => {
+    const safeName = escapeHtml(name);
+    const safeToAccount = escapeHtml(toAccount);
+    const safeCurrency = escapeHtml(currency);
+    const formattedAmount = Number(amount).toFixed(2);
+
+    const subject = "Transaction Successful - Ledger Banking System";
+    const text = `Hello ${name},\n\nYour transaction of ${currency} ${formattedAmount} to account ${toAccount} was completed successfully.\n\nBest regards,\nThe Ledger Banking System Team`;
+    const html = `
+        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #222; max-width: 600px; margin: 0 auto;">
+            <h2 style="color: #15803d;">Transaction Successful</h2>
+            <p>Hello <strong>${safeName}</strong>,</p>
+            <p>Your transaction of <strong>${safeCurrency} ${formattedAmount}</strong> to account <strong>${safeToAccount}</strong> has been completed successfully.</p>
+            <p>If you did not authorize this transaction, please contact our support team immediately.</p>
+            <p style="margin-top: 24px;">Best regards,<br /><strong>The Ledger Banking System Team</strong></p>
+        </div>
+    `;
+
+    return await sendEmail(userEmail, subject, text, html);
+};
+
+const sendTransactionFailureEmail = async (userEmail, name, amount, toAccount, currency = "INR") => {
+    const safeName = escapeHtml(name);
+    const safeToAccount = escapeHtml(toAccount);
+    const safeCurrency = escapeHtml(currency);
+    const formattedAmount = Number(amount).toFixed(2);
+
+    const subject = "Transaction Failed - Ledger Banking System";
+    const text = `Hello ${name},\n\nWe regret to inform you that your transaction of ${currency} ${formattedAmount} to account ${toAccount} has failed. Please try again later.\n\nBest regards,\nThe Ledger Banking System Team`;
+    const html = `
+        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #222; max-width: 600px; margin: 0 auto;">
+            <h2 style="color: #b91c1c;">Transaction Failed</h2>
+            <p>Hello <strong>${safeName}</strong>,</p>
+            <p>We regret to inform you that your transaction of <strong>${safeCurrency} ${formattedAmount}</strong> to account <strong>${safeToAccount}</strong> could not be completed and has failed.</p>
+            <p>No funds were deducted. Please try again later or contact support if the issue persists.</p>
+            <p style="margin-top: 24px;">Best regards,<br /><strong>The Ledger Banking System Team</strong></p>
+        </div>
+    `;
+
+    return await sendEmail(userEmail, subject, text, html);
+};
+
+
+export default { sendEmail, sendRegistrationEmail, sendTransactionEmail, sendTransactionFailureEmail };
